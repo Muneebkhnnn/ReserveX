@@ -1,0 +1,59 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Order {
+  id        String      @id @default(uuid())
+  userId    String
+  ticketId  String
+  status    OrderStatus @default(PENDING)
+  createdAt DateTime    @default(now())
+
+  amountCents Int?
+
+  stripeCheckoutSessionId String? @unique
+  stripePaymentIntentId   String?
+
+  paymentExpiresAt DateTime?
+
+  @@index([status, paymentExpiresAt])
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+// Transactional outbox: written in the SAME db transaction as the Order row.
+// A relay process separately reads unpublished rows and pushes them to BullMQ.
+// This is what avoids the dual-write problem — without it, you'd either risk
+// "order saved but notification never queued" or "notification sent but order
+// row never committed", depending on which write you do first.
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  eventType   String
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt])
+}
+
+// Idempotency ledger for Stripe webhook deliveries. Stripe can and does
+// redeliver the same event (retries, at-least-once delivery). Inserting the
+// event id is the very first statement of the webhook's DB transaction — the
+// unique constraint below is what makes a replayed event a safe no-op instead
+// of a duplicate sale/notification. See order-service/src/index.js webhook
+// handler for how this is used.
+model ProcessedStripeEvent {
+  id            String   @id @default(uuid())
+  stripeEventId String   @unique
+  type          String
+  processedAt   DateTime @default(now())
+}
