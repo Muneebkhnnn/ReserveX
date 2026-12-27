@@ -8,26 +8,78 @@ datasource db {
 }
 
 model Order {
-  id        String      @id @default(uuid())
+  id        String @id @default(uuid())
   userId    String
-  ticketId  String
-  status    OrderStatus @default(PENDING)
-  createdAt DateTime    @default(now())
+  eventId   String? // null only for orders created before multi-ticket booking existed
+  eventName String? // snapshot, so order history and emails do not need the inventory service
 
-  amountCents Int?
+  quantity  Int
+  ticketIds String[]
+
+  status       OrderStatus @default(PENDING)
+  closedReason String? // why an order ended as FAILED / CANCELLED / REFUND_*, see orderTransitions.js
+  createdAt    DateTime    @default(now())
+
+  // Price snapshot taken when the tickets were reserved: later price changes do not affect this order.
+  unitPriceCents Int?
+  amountCents    Int? // unitPriceCents * quantity
+
+  reservedUntil DateTime? // end of the 2-minute hold if payment is not started
+
+  // Promo code, if one was applied. unitPriceCents / amountCents are already the discounted figures.
+  promoCodeId   String?
+  promoCode     String?
+  discountCents Int     @default(0)
 
   stripeCheckoutSessionId String? @unique
   stripePaymentIntentId   String?
 
+  // Money returned outside ReserveX, see src/externalRefunds.js
+  externalRefundCents Int     @default(0) // partial or full refund made in the Stripe dashboard
+  disputeId           String?
+  disputeStatus       String? // OPEN | WON | LOST
+
   paymentExpiresAt DateTime?
+  paidAt           DateTime? // when the payment was confirmed (PENDING -> PAID); the time axis of the host's sales charts
+
+  // Refunds (set when the organizer cancels an event that has paid orders).
+  refundRequestedAt   DateTime? // PAID -> REFUND_PENDING
+  refundedAt          DateTime? // REFUND_PENDING -> REFUNDED
+  stripeRefundId      String?
+  refundAttempts      Int       @default(0) // attempts to create / confirm the Stripe refund
+  lastRefundAttemptAt DateTime?
+  refundError         String? // last failure; a non-null value on a REFUND_PENDING order means "look at this"
 
   @@index([status, paymentExpiresAt])
+  @@index([userId, createdAt])
+  @@index([eventId, status])
+  @@index([eventId, paidAt])
+  @@index([promoCodeId, userId])
 }
 
+// PENDING        -> PAID            (Stripe confirmed the payment)
+// PENDING        -> FAILED          (payment window or reservation expired, or payment could not be started)
+// PENDING        -> CANCELLED       (the customer cancelled, or the organizer cancelled the event)
+// PAID           -> REFUND_PENDING  (the organizer cancelled the event; the Stripe refund is being created / settled)
+// REFUND_PENDING -> REFUNDED        (Stripe confirmed the refund)
+// FAILED, CANCELLED and REFUNDED are final.
 enum OrderStatus {
   PENDING
   PAID
   FAILED
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+}
+
+// order-service's own record of "this event was cancelled", delivered by inventory-service (which owns
+// events but cannot see orders). The reconciliation loop joins orders against this table, so orders that
+// become PAID / PENDING late (a slow webhook, a reservation that raced the cancel) are still picked up.
+model CancelledEvent {
+  eventId     String   @id
+  eventName   String?
+  cancelledAt DateTime
+  receivedAt  DateTime @default(now())
 }
 
 // Transactional outbox: written in the SAME db transaction as the Order row.
@@ -42,7 +94,12 @@ model OutboxEvent {
   createdAt   DateTime  @default(now())
   publishedAt DateTime?
 
-  @@index([publishedAt])
+  // Retry bookkeeping: the relay postpones an event (for example while auth-service is unreachable and
+  // the buyer's email address cannot be looked up) instead of blocking the events behind it.
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+
+  @@index([publishedAt, nextAttemptAt])
 }
 
 // Idempotency ledger for Stripe webhook deliveries. Stripe can and does
@@ -56,4 +113,109 @@ model ProcessedStripeEvent {
   stripeEventId String   @unique
   type          String
   processedAt   DateTime @default(now())
+}
+
+// "The organizer changed when or where an event happens", delivered by inventory-service (at least once, so
+// the id is the update id it assigned and a second delivery is ignored). Changes are held back until the
+// organizer has stopped editing for EVENT_UPDATE_DEBOUNCE_MS, then merged into ONE EventNotice per event, so a
+// buyer gets one email ("was A, now C") instead of one per edit.
+model EventChange {
+  id          String    @id
+  eventId     String
+  eventName   String
+  changedAt   DateTime // when the organizer saved the edit
+  changes     Json // { startsAt?: {from,to}, endsAt?: {from,to}, venue?: {from,to} }
+  receivedAt  DateTime
+  processedAt DateTime? // set once it has been merged into a notice
+  noticeId    String?
+
+  @@index([eventId, processedAt])
+}
+
+// One merged notification to send to everyone who had paid for the event before the first change. The fan-out
+// writes the per-buyer outbox events in batches and moves `cursor` forward in the same transaction, so a crash
+// can neither skip nor repeat a buyer.
+model EventNotice {
+  id          String    @id
+  eventId     String
+  eventName   String
+  changedAt   DateTime // the first change of the batch: only orders paid before this are told
+  changes     Json
+  cursor      String    @default("") // last order id handled
+  createdAt   DateTime
+  completedAt DateTime?
+
+  @@index([completedAt])
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+// See src/promos.js. usedCount counts orders that are pending or were paid.
+model PromoCode {
+  id           String       @id @default(uuid())
+  eventId      String
+  code         String // stored upper-case
+  discountType DiscountType
+  value        Int // PERCENT: 1-99, FIXED: cents off each ticket
+  startsAt     DateTime?
+  endsAt       DateTime?
+  maxUses      Int?
+  perUserLimit Int          @default(1)
+  usedCount    Int          @default(0)
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([eventId, code])
+}
+
+// Manual organizer payouts, see src/payouts.js.
+enum PayoutMethodType {
+  PAYPAL
+  BANK
+  UPI
+}
+
+enum PayoutStatus {
+  REQUESTED
+  IN_PROGRESS
+  PAID
+  REJECTED
+}
+
+model PayoutMethod {
+  id          String           @id @default(uuid())
+  organizerId String           @unique
+  type        PayoutMethodType
+  encrypted   String // AES-256-GCM, see src/payoutCrypto.js
+  hint        String // masked form, safe to show
+  updatedAt   DateTime         @updatedAt
+}
+
+model PayoutRequest {
+  id          String       @id @default(uuid())
+  organizerId String
+  status      PayoutStatus @default(REQUESTED)
+
+  grossCents  Int // sales covered by this withdrawal
+  feeCents    Int // platform fee kept from them
+  amountCents Int // grossCents - feeCents, what the organizer is owed
+
+  methodType      PayoutMethodType // snapshot of the payout details at request time
+  methodEncrypted String
+  methodHint      String
+
+  createdAt      DateTime  @default(now())
+  approvedAt     DateTime?
+  paidAt         DateTime?
+  rejectedAt     DateTime?
+  rejectReason   String?
+  transactionRef String?
+  paidInrPaise   Int? // INR actually sent
+
+  @@index([organizerId, createdAt])
+  @@index([status, createdAt])
 }

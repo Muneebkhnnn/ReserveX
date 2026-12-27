@@ -7,12 +7,61 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum EventStatus {
+  DRAFT      // being prepared, invisible to the public, no ticket rows yet
+  PUBLISHED  // on sale
+  PAUSED     // visible, but no new reservations (existing holds can still be paid)
+  CANCELLED
+}
+
+enum EventCategory {
+  CONCERT
+  FESTIVAL
+  CLUB
+  HOUSE
+  SPORTS
+  OTHER
+}
+
+enum VenueArrangement {
+  STANDING
+  SEATED
+}
+
 model Event {
-  id        String   @id @default(uuid())
-  name      String
-  price     Int      
-  createdAt DateTime @default(now())
-  tickets   Ticket[]
+  id          String        @id @default(uuid())
+  name        String // the event title (exposed as "title" by the API)
+  description String        @default("")
+  category    EventCategory @default(OTHER)
+  status      EventStatus   @default(DRAFT)
+  organizerId String // user id from auth-service
+
+  startsAt     DateTime
+  endsAt       DateTime?
+  venueName    String
+  venueAddress String    @default("")
+  city         String
+
+  price          Int // one price per event, in cents (USD)
+  totalTickets   Int // intended inventory; equals the number of Ticket rows once published
+  maxPerCustomer Int @default(4)
+
+  // Optional capacity-planning inputs. verifiedMaxOccupancy is a number the organizer declares
+  // (e.g. from a fire-safety permit); ReserveX cannot verify it, it only enforces it.
+  venueAreaM2          Float?
+  venueArrangement     VenueArrangement?
+  verifiedMaxOccupancy Int?
+
+  publishedAt DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tickets Ticket[]
+  images  EventImage[]
+
+  @@index([status, startsAt])
+  @@index([organizerId])
 }
 
 model Ticket {
@@ -31,7 +80,14 @@ model Ticket {
   paymentStartedAt DateTime?
   paymentExpiresAt DateTime?
 
+  // Door check-in (a SOLD ticket only). Set once, by a conditional update, so a second scan cannot win.
+  checkedInAt DateTime?
+  checkedInBy String? // user id of the organizer account that scanned it
+
+  voidedAt DateTime? // payment refunded or disputed: the ticket stays SOLD but does not get anyone in
+
   @@index([eventId, status])
+  @@index([eventId, reservedBy]) // "how many tickets does this user already hold for this event"
 }
 
 enum TicketStatus {
@@ -46,4 +102,63 @@ enum PaymentStatus {
   PENDING
   PAID
   FAILED
+}
+
+// Transactional outbox: written in the SAME transaction as the change it announces (today: an event being
+// cancelled) and delivered to order-service by eventOutbox.js, because inventory-service owns events but
+// cannot see orders. Delivery is at-least-once, so the receiving endpoint is idempotent.
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  eventType     String
+  payload       Json
+  createdAt     DateTime  @default(now())
+  publishedAt   DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+
+  @@index([publishedAt, nextAttemptAt])
+}
+
+// Event pictures. The files live in Cloudinary; this row is our record of them. position 1 is the cover image.
+model EventImage {
+  id        String   @id @default(uuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  publicId  String   @unique // Cloudinary public id, needed to delete the file
+  url       String // https delivery url of the original (transformations are inserted after /upload/)
+  width     Int
+  height    Int
+  bytes     Int
+  format    String
+  position  Int
+  createdAt DateTime @default(now())
+
+  @@index([eventId, position])
+}
+
+enum WaitlistStatus {
+  WAITING
+  OFFERED // tickets are held for this user until offerExpiresAt
+  CLAIMED // turned into an order
+  EXPIRED // the claim window passed
+  LEFT
+  CLOSED // event cancelled / started, or the user reached the per-customer limit another way
+}
+
+// One row per user and event; joining again after a finished entry goes to the back of the queue. See src/waitlist.js.
+model WaitlistEntry {
+  id             String         @id @default(uuid())
+  eventId        String
+  userId         String
+  quantity       Int
+  status         WaitlistStatus @default(WAITING)
+  joinedAt       DateTime       @default(now())
+  ticketIds      String[]
+  offerExpiresAt DateTime?
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([eventId, userId])
+  @@index([eventId, status, joinedAt])
+  @@index([status, offerExpiresAt])
 }

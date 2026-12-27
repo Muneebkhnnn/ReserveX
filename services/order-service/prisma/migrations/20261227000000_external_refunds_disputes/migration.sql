@@ -1,0 +1,3 @@
+ALTER TABLE "Order" ADD COLUMN "externalRefundCents" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "disputeId" TEXT,
+ADD COLUMN "disputeStatus" TEXT;

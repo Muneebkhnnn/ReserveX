@@ -1,12 +1,18 @@
 import express from "express";
 import dotenv from "dotenv";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "./db.js";
 import { withLock } from "./lock.js";
+import { HttpError } from "./http.js";
+import hostRoutes from "./routes/host.js";
+import eventRoutes from "./routes/events.js";
+import { createBookingRouter } from "./routes/booking.js";
+import { startEventOutbox } from "./eventOutbox.js";
+import waitlistRoutes from "./routes/waitlist.js";
+import { startWaitlistWorker } from "./waitlist.js";
 
 dotenv.config();
 const app = express();
 app.use(express.json());
-const prisma = new PrismaClient();
 
 const RESERVATION_HOLD_MS = 2 * 60 * 1000; 
 
@@ -26,12 +32,31 @@ function requireInternalSecret(req, res, next) {
   next();
 }
 
-// Double-protection against overselling:
-// 1) Redis serializes requests for the same ticket and reduces contention. serializes means to process tasks, commands, or transactions strictly one after another in a single line instead of running them at the same time
-// 2) PostgreSQL transaction + SELECT ... FOR UPDATE is the correctness guarantee.
-// If Redis is unavailable, withLock falls back to the database transaction.
+// Load shedding: reject instantly once too many reserve calls are already in flight,
+// BEFORE they can queue for a DB connection (Prisma pool / Supabase pooler).
+const MAX_IN_FLIGHT = Number(process.env.RESERVE_MAX_IN_FLIGHT || 50);
+let reserveInFlight = 0;
 
-app.post("/tickets/:id/reserve", async (req, res) => {
+function shedLoad(req, res, next) {
+  if (reserveInFlight >= MAX_IN_FLIGHT) {
+    res.set("Retry-After", "1");
+    return res.status(503).json({ error: "Server is busy. Please try again." });
+  }
+  reserveInFlight++;
+  let done = false;
+  const release = () => { if (!done) { done = true; reserveInFlight--; } };
+  res.on("finish", release);
+  res.on("close", release);
+  next();
+}
+
+// Overselling protection:
+// 1) Redis lock (optional) cuts contention for the same ticket and fails open if Redis is down.
+// 2) Postgres is the correctness guarantee: ONE atomic statement that reserves the ticket
+//    only if it is AVAILABLE. FOR UPDATE SKIP LOCKED makes losers return instantly
+//    (0 rows) instead of waiting, so every connection is held for ~1 round trip.
+// Internal only, like the other legacy routes: userId comes from the body, and this port is reachable directly.
+app.post("/tickets/:id/reserve", requireInternalSecret, shedLoad, async (req, res) => {
   const { id } = req.params;
   const { userId } = req.body || {};
 
@@ -41,66 +66,59 @@ app.post("/tickets/:id/reserve", async (req, res) => {
 
   try {
     const ticket = await withLock(`ticket:${id}`, 5000, async () => {
-      return prisma.$transaction(async (tx) => { 
-        const rows = await tx.$queryRaw`
-          SELECT * FROM "Ticket" WHERE id = ${id} FOR UPDATE
-        `;
+      const reservedUntil = new Date(Date.now() + RESERVATION_HOLD_MS);
 
-        const row = rows[0];
+      //SKIP LOCKED means that if another request already holds the lock, this one doesn’t wait. It acts as if the row doesn’t exist and returns nothing.
+      const rows = await prisma.$queryRaw`
+        UPDATE "Ticket"
+        SET status = 'RESERVED',
+            version = version + 1,
+            "reservedBy" = ${userId},
+            "reservedUntil" = ${reservedUntil},
+            "paymentStatus" = 'NONE',
+            "updatedAt" = NOW()
+        WHERE id = (
+          SELECT t.id FROM "Ticket" t
+          JOIN "Event" e ON e.id = t."eventId"
+          WHERE t.id = ${id} AND t.status = 'AVAILABLE'
+            AND e.status = 'PUBLISHED'                       -- paused / cancelled / draft events do not sell
+            AND e."startsAt" > (NOW() AT TIME ZONE 'UTC')    -- sales close when the event starts
+          FOR UPDATE OF t SKIP LOCKED
+        )
+        RETURNING *
+      `;
 
-        if (!row) {
-          const err = new Error("Ticket not found");
-          err.code = "NOT_FOUND"; 
-          throw err;
-        }
-
-        if (row.status !== "AVAILABLE") {
-          const err = new Error("Ticket already reserved or sold");
-          err.code = "UNAVAILABLE"; 
-          throw err;
-        }
-
-        return tx.ticket.update({
-          where: { id, version: row.version }, // optimistic guard in addition to the row lock
-          data: {
-            status: "RESERVED",
-            version: { increment: 1 },
-            reservedBy: userId,
-            reservedUntil: new Date(Date.now() + RESERVATION_HOLD_MS),
-            paymentStatus: "NONE",
-          },
-        });
-      });
+      if (rows.length === 0) {
+        const err = new Error("Ticket got reserved by someone else");
+        err.code = "UNAVAILABLE";
+        throw err;
+      }
+      return rows[0];
     });
 
     res.json({ ticket });
-
   } catch (err) {
-  if (err.code === "LOCK_BUSY")
-    return res.status(409).json({ error: "Ticket is being processed, try again" });
+    if (err.code === "LOCK_BUSY" || err.code === "UNAVAILABLE")
+      return res.status(409).json({ error: "Ticket unavailable or being processed" });
 
-  if (err.code === "NOT_FOUND")
-    return res.status(404).json({ error: err.message });
+    // Pool exhausted / can't get a connection in time / DB unreachable
+    if (["P2024", "P2028", "P1001", "P1008", "P1017"].includes(err.code)) {
+      res.set("Retry-After", "1");
+      return res.status(503).json({ error: "Server is busy. Please try again." });
+    }
 
-  if (err.code === "UNAVAILABLE")
-    return res.status(409).json({ error: err.message });
-
-  if (err.code === "P2025")
-    return res.status(409).json({
-      error: "Ticket was updated by another request. Please try again."
-    });
-
-  console.error(err);
-  res.status(500).json({ error: "Internal error" });
-}
+    console.error(err);
+    res.status(500).json({ error: "Internal error" });
+  }
 });
 
-app.get("/tickets/:id", async (req, res) => {
+// Internal only: the ticket row includes who holds it, which the public must not see.
+app.get("/tickets/:id", requireInternalSecret, async (req, res) => {
   const { id } = req.params;
   try {
     const ticket = await prisma.ticket.findUnique({
       where: { id },
-      include: { event: { select: { id: true, name: true, price: true } } },
+      include: { event: { select: { id: true, name: true, price: true, status: true, startsAt: true } } },
     });
     if (!ticket) return res.status(404).json({ error: "Ticket not found" });
     res.json({ ticket });
@@ -237,7 +255,31 @@ setInterval(async () => {
   }
 }, SWEEP_INTERVAL_MS);
 
+// Event management for organizers (the gateway requires an ORGANIZER token for /api/host) and the public event catalogue.
+app.use("/host", hostRoutes);
+app.use("/events", eventRoutes);
+app.use("/waitlist", waitlistRoutes);
+// Multi-ticket booking API used by order-service (internal secret required).
+app.use("/bookings", createBookingRouter({ shedLoad }));
+
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
+  if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Malformed JSON body" });
+  if (err.type === "entity.too.large") return res.status(413).json({ error: "Request body is too large (images: 5 MB at most)" });
+  if (["P2024", "P2028", "P1001", "P1008", "P1017"].includes(err.code)) {
+    res.set("Retry-After", "1");
+    return res.status(503).json({ error: "Server is busy. Please try again." });
+  }
+  console.error(err);
+  res.status(500).json({ error: "Internal error" });
+});
+
 const PORT = process.env.PORT || 4002;
-app.listen(PORT, () => console.log(`inventory-service listening on ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`inventory-service listening on ${PORT}`);
+  startEventOutbox();
+  startWaitlistWorker();
+});

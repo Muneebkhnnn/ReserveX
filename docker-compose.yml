@@ -71,6 +71,8 @@ services:
     depends_on:
       auth-db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
       - "4001:4001"
       - "5555:5555"

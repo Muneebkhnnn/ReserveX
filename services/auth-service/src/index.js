@@ -1,72 +1,84 @@
 import express from "express";
-import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import { PrismaClient } from "@prisma/client";
+import { config } from "./config.js";
+import { prisma } from "./db.js";
+import { requireInternalSecret } from "./gatewayAuth.js";
+import { wrap } from "./http.js";
+import authRoutes from "./routes/auth.js";
+import organizerRoutes from "./routes/organizer.js";
+import adminRoutes from "./routes/admin.js";
 
-dotenv.config();
 const app = express();
-app.use(express.json());
-const prisma = new PrismaClient();
-
-// Same internal-secret pattern as inventory-service's /sell and /release —
-
-// the internal secret protects service-to-service endpoints from being invoked by untrusted clients."
-
-const INTERNAL_SECRET = process.env.INTERNAL_SERVICE_SECRET;
-
-function requireInternalSecret(req, res, next) {
-  const provided = req.headers["x-internal-secret"];
-  if (!INTERNAL_SECRET || provided !== INTERNAL_SECRET) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
+app.disable("x-powered-by");
+app.use(express.json({ limit: "10kb" }));
+app.use((req, res, next) => {
+  res.set("Cache-Control", "no-store");
   next();
-}
-
-app.post("/register", async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    const passwordHash = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({ data: { email, passwordHash } });
-    res.status(201).json({ id: user.id, email: user.email });
-  } catch (err) {
-    if (err.code === "P2002") return res.status(409).json({ error: "Email already registered" });
-    console.error(err);
-    res.status(500).json({ error: "Internal error" });
-  }
 });
 
-app.post("/login", async (req, res) => {
-  const { email, password } = req.body;
-
-  const user = await prisma.user.findUnique({ where: { email } });
-
-  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-    return res.status(401).json({ error: "Invalid credentials" });
-  }
-
-  res.json({
-    success: true,
-    user: {
-      id: user.id,
-      email: user.email,
-    },
-  });
-});
+app.get("/health", (req, res) => res.json({ status: "ok" }));
 
 // Used by order-service to resolve a recipient email for the post-payment
-// confirmation email 
-app.get("/users/:id", requireInternalSecret, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, email: true } });
+// confirmation email. Service-to-service only (x-internal-secret).
+app.get(
+  "/users/:id",
+  requireInternalSecret,
+  wrap(async (req, res) => {
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, email: true },
+    });
     if (!user) return res.status(404).json({ error: "User not found" });
     res.json({ user });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Internal error" });
-  }
+  })
+);
+
+app.use("/organizer", organizerRoutes);
+app.use("/admin", adminRoutes);
+app.use("/", authRoutes);
+
+app.use((req, res) => res.status(404).json({ error: "Not found" }));
+
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Malformed JSON body" });
+  if (err.type === "entity.too.large") return res.status(413).json({ error: "Request body too large" });
+  console.error(err);
+  res.status(500).json({ error: "Internal error" });
 });
 
-const PORT = process.env.PORT || 4001;
-app.listen(PORT, () => console.log(`auth-service listening on ${PORT}`));
+// Creates the first admin (or promotes an existing account) from env. Admins approve organizers.
+async function ensureAdmin() {
+  if (!config.adminEmail || !config.adminPassword) return;
+
+  const existing = await prisma.user.findUnique({ where: { email: config.adminEmail } });
+  if (!existing) {
+    await prisma.user.create({
+      data: {
+        email: config.adminEmail,
+        passwordHash: await bcrypt.hash(config.adminPassword, config.bcryptRounds),
+        role: "ADMIN",
+        emailVerified: true,
+      },
+    });
+    console.log(`Admin account created for ${config.adminEmail}`);
+  } else if (existing.role !== "ADMIN") {
+    await prisma.user.update({ where: { id: existing.id }, data: { role: "ADMIN", emailVerified: true } });
+    console.log(`Existing account ${config.adminEmail} promoted to ADMIN`);
+  }
+}
+
+// Housekeeping. Revoked refresh tokens are kept 30 days so reuse can still be detected.
+async function cleanupTokens() {
+  const now = new Date();
+  const revokedCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  await prisma.refreshToken.deleteMany({
+    where: { OR: [{ expiresAt: { lt: now } }, { revokedAt: { lt: revokedCutoff } }] },
+  });
+  await prisma.authToken.deleteMany({ where: { OR: [{ expiresAt: { lt: now } }, { usedAt: { not: null } }] } });
+}
+
+ensureAdmin().catch((err) => console.error("ensureAdmin failed:", err.message));
+setInterval(() => cleanupTokens().catch((err) => console.error("cleanupTokens failed:", err.message)), 60 * 60 * 1000).unref();
+
+app.listen(config.port, () => console.log(`auth-service listening on ${config.port}`));

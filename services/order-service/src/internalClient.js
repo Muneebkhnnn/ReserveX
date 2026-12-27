@@ -22,6 +22,20 @@ export async function callInventoryOrThrow(path, body) {
   return res;
 }
 
+// Like callInventoryOrThrow, but hands back the status and body so the caller can pass inventory's
+// answer (409 sold out, limit exceeded, ...) on to the customer. A timeout keeps a slow inventory
+// service from tying up customer requests.
+export async function callInventory(path, body, { timeoutMs = 8000 } = {}) {
+  const res = await fetch(`${INVENTORY_URL}${path}`, {
+    method: "POST",
+    headers: internalHeaders(),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const json = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, body: json };
+}
+
 export async function resolveUserEmail(userId) {
   try {
     const res = await fetch(`${AUTH_URL}/users/${userId}`, { headers: internalHeaders() });
@@ -39,5 +53,20 @@ export async function resolveUserEmail(userId) {
     // auth-service unreachable entirely 
     console.error(`resolveUserEmail: failed to reach auth-service for user ${userId}:`, err.message);
     return null;
+  }
+}
+
+// Like resolveUserEmail, but tells "this user has no email / does not exist" apart from "auth-service is not
+// answering right now". Emails that must not be lost (refunds) are retried in the second case.
+export async function lookupUserEmail(userId) {
+  try {
+    const res = await fetch(`${AUTH_URL}/users/${userId}`, { headers: internalHeaders(), signal: AbortSignal.timeout(5000) });
+    if (res.status === 404) return { status: "missing", email: null };
+    if (!res.ok) return { status: "unavailable", email: null };
+    const body = await res.json();
+    return { status: "ok", email: body.user?.email ?? null };
+  } catch (err) {
+    console.error(`lookupUserEmail: failed to reach auth-service for user ${userId}:`, err.message);
+    return { status: "unavailable", email: null };
   }
 }

@@ -1,0 +1,8 @@
+body{margin:0;background:#eef0fa;color:#1b2150;font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:20px;padding:16px 24px;background:#1b2150}nav *{color:#fff}
+main{max-width:720px;margin:auto;padding:16px}h1{font-size:2.2rem}h2{margin:0}
+article{display:flex;flex-wrap:wrap;background:#fff;margin:16px 0;border-radius:12px}
+article>div{flex:1 1 260px;padding:20px}article form{flex:0 0 190px;padding:20px;border-left:3px dashed #ff4f79;flex-direction:column}
+section{background:#fff;padding:20px;margin:16px 0}form{display:flex;flex-wrap:wrap;gap:8px}
+input,button{font:inherit;padding:8px 12px;border:1px solid #1b2150;border-radius:6px;min-width:0}
+button{background:#ff4f79;font-weight:700;cursor:pointer}button:disabled{opacity:.5}label{display:grid}figure img{max-width:200px}code{word-break:break-all}
