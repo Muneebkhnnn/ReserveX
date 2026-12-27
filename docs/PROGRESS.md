@@ -13,6 +13,22 @@ A frontend now exists. `frontend/FRONTEND.md` overrides this file on anything fr
 - [ ] `node start.mjs` on a machine with Docker: images build, Prisma migrations apply, all services start.
 - [ ] Real Stripe payment and refund, real email, real Cloudinary upload, QR scan from a phone.
 
+## Continuing in a new chat
+
+Upload the project and say: "Read docs/PROGRESS.md and frontend/FRONTEND.md, then continue."
+
+**Left to do, in order:**
+1. Run `node start.mjs` on a machine with Docker and fix whatever breaks (section 5).
+2. Check the real services: Stripe payment and refund, email, Cloudinary upload, QR scan from a phone, `load-test.js`.
+3. Before redeploying to GCP:
+   - set the new env vars (`TICKET_SIGNING_SECRET`, `PAYOUT_ENCRYPTION_KEY`, `ADMIN_*`, `CLOUDINARY_*`) and webhook events;
+   - remove published internal ports and use real secrets;
+   - decide how to host the frontend (it relies on the Vite proxy: serve `/api` on the same origin, or add CORS);
+   - check the gateway rate limit: it keys anonymous and global limits on `req.ip` without `trust proxy`, so behind a
+     proxy all users would likely share one 60/min limit (seen in code, not tested).
+4. Optional: frontend gaps (list in `FRONTEND.md`), ticket tiers, email on a rejected payout, password re-check before
+   changing payout details.
+
 ## Start here
 
 **State:** every planned backend feature is built. Only ticket tiers (an optional stretch) is not. It has been tested
@@ -27,8 +43,7 @@ and the work was committed on 2026-12-27.
 5. Optional: ticket tiers, CORS, password re-check before changing payout details, email on a rejected payout.
 
 Goal: extend ReserveX from a concurrency demo into an event platform where organizers publish events and
-customers book general-admission tickets, keeping the high-concurrency booking core. Backend only; the frontend
-comes later. Original deadline: about one week from 2026-11-07, followed by the owner's own testing.
+customers book general-admission tickets, keeping the high-concurrency booking core. The original scope was backend only; a frontend was added later. Original deadline: about one week from 2026-11-07, followed by the owner's own testing.
 
 ---
 
@@ -197,10 +212,9 @@ phase 3: 89, phase 4 refunds: 73, phase 4 stats: 44, phase 4 extras: 69, phase 5
   `INTERNAL_SERVICE_SECRET` in its environment).
 - Run everything on the real stack (`docker compose up --build`) and fix whatever Prisma/Docker/Stripe/Resend
   surprises appear (see section 5).
-- Commit the work.
 - Optional: CORS configuration when the frontend arrives; asymmetric JWT keys; per-event currency; GCP deployment
   notes (secrets in Secret Manager, Memorystore for Redis, shared `JWT_SECRET` / `INTERNAL_SERVICE_SECRET`).
-- Frontend (explicitly out of scope for now).
+- Frontend: built, see `frontend/FRONTEND.md`.
 
 ---
 

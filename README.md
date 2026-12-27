@@ -80,9 +80,7 @@ The planned backend features are built. What remains is verification and clean-u
 - [ ] Remove the published internal service, database and Redis ports from `docker-compose.yml`
 - [ ] Use real passwords and secrets (on GCP, keep them in Secret Manager)
 
-**3. Commit** the work.
-
-Optional: ticket tiers, CORS (needed once there is a frontend), a password re-check before changing payout details, an email when a payout is rejected. A frontend is out of scope for now.
+Optional: ticket tiers, CORS (needed once there is a frontend), a password re-check before changing payout details, an email when a payout is rejected. A basic React frontend is in `frontend/` (see `frontend/FRONTEND.md`).
 
 ## Main ticket lifecycle
 
@@ -975,7 +973,7 @@ This is a portfolio project, so some production concerns are intentionally simpl
 - Buyers are only told about changes of date, end time and venue, in UTC, and are not offered a refund because of them (the organizer can still cancel the event to refund everyone). The merge window is in-process timing on each order-service instance's tick, not a precise timer.
 - Check-in has no time window (an organizer can scan before the doors open), no undo, no offline mode, and no separate scanner role (door staff use the organizer's account).
 - Promo codes have no price preview before booking, and their code and discount cannot be edited (switch off and create another).
-- The waitlist email has no claim link (there is no frontend yet), waiting users are not told when an event is cancelled, and the queue check is not atomic with booking: a ticket freed in that instant can go to a newcomer (never oversold).
+- The waitlist email has no claim link (the frontend has no claim page to link to), waiting users are not told when an event is cancelled, and the queue check is not atomic with booking: a ticket freed in that instant can go to a newcomer (never oversold).
 - Payouts are sent and recorded by hand; nothing verifies the transaction id. Stripe's processing and dispute fees are not charged to the organizer (only the platform fee covers them), a dashboard refund that later fails is not reversed, and an organizer who owes money and sells nothing more has to be chased by hand. Sales statistics include dashboard refunds but not open disputes.
 - There is no inventory read replica or separate payment service.
 
