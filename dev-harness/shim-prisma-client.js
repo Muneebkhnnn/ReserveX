@@ -40,7 +40,7 @@ function api(run) {
       async upsert({ where: w, create, update }) { return (await this.findUnique({ where: w })) ? this.update({ where: w, data: update }) : this.create({ data: create }); },
       async createMany({ data }) { const rows = data.map(withDefaults); const cols = Object.keys(rows[0]); const params = []; const tuples = rows.map((r) => "(" + cols.map((c) => { params.push(r[c]); return "$" + params.length; }) + ")"); await run(`INSERT INTO ${T} (${cols.map(q)}) VALUES ${tuples}`, params); return { count: rows.length }; },
       async findFirst({ where: w, select, orderBy: o }) { const p = []; const { rows } = await run(`SELECT * FROM ${T} WHERE ${where(w, p)}${orderBy(o)} LIMIT 1`, p); return rows[0] ? pick(rows[0], select) : null; },
-      async findUnique({ where: w, select, include }) { const p = []; const { rows } = await run(`SELECT * FROM ${T} WHERE ${where(w, p)} LIMIT 1`, p); if (!rows[0]) return null; const out = pick(rows[0], select); if (include?.event) { const ev = await run(`SELECT * FROM "Event" WHERE id = $1`, [rows[0].eventId]); out.event = pick(ev.rows[0], include.event.select); } return out; },
+      async findUnique({ where: w, select, include }) { const p = []; const { rows } = await run(`SELECT * FROM ${T} WHERE ${where(w, p)} LIMIT 1`, p); if (!rows[0]) return null; const out = pick(rows[0], select); if (include?.event) { const ev = await run(`SELECT * FROM "Event" WHERE id = $1`, [rows[0].eventId]); out.event = pick(ev.rows[0], include.event.select); } if (include?.user) out.user = (await run(`SELECT * FROM "User" WHERE id = $1`, [rows[0].userId])).rows[0]; return out; },
       async findMany({ where: w, orderBy: o, skip, take, select }) { const p = []; const { rows } = await run(`SELECT * FROM ${T} WHERE ${where(w, p)}${orderBy(o)}${take ? ` LIMIT ${take}` : ""}${skip ? ` OFFSET ${skip}` : ""}`, p); return rows.map((r) => pick(r, select)); },
       async count({ where: w } = {}) { const p = []; const { rows } = await run(`SELECT COUNT(*) AS n FROM ${T} WHERE ${where(w, p)}`, p); return Number(rows[0].n); },
       async update({ where: w, data }) { const p = []; const d = HAS_UPDATED_AT.has(name) ? { ...data, updatedAt: new Date() } : data; const sets = Object.entries(d).map(([k, v]) => { p.push(v); return `${q(k)} = $${p.length}`; }); const { rows } = await run(`UPDATE ${T} SET ${sets} WHERE ${where(w, p)} RETURNING *`, p); if (!rows[0]) throw new Error("not found"); return rows[0]; },
@@ -52,6 +52,7 @@ function api(run) {
   const raw = (strings, values) => { let text = strings[0]; values.forEach((_, i) => { text += "$" + (i + 1) + strings[i + 1]; }); return [text, values]; };
   return {
     event: model("event"), ticket: model("ticket"), order: model("order"), outboxEvent: model("outboxEvent"), eventImage: model("eventImage"), processedStripeEvent: model("processedStripeEvent"), promoCode: model("promoCode"), waitlistEntry: model("waitlistEntry"), payoutMethod: model("payoutMethod"), payoutRequest: model("payoutRequest"),
+    user: model("user"), refreshToken: model("refreshToken"), authToken: model("authToken"),
     async $queryRaw(strings, ...values) { const [t, v] = raw(strings, values); return (await run(t, v)).rows; },
     async $executeRaw(strings, ...values) { const [t, v] = raw(strings, values); return (await run(t, v)).rowCount; },
   };
@@ -63,6 +64,7 @@ export class PrismaClient {
     Object.assign(this, api((text, params) => pool.query(text, params)));
   }
   async $transaction(fn) {
+    if (Array.isArray(fn)) return Promise.all(fn); // array form (auth-service): not atomic in this stand-in
     const client = await pool.connect();
     try {
       await client.query("BEGIN");

@@ -39,3 +39,6 @@ If suites fail with `ECONNREFUSED`, Postgres or Redis has stopped: run `infra.sh
 Notes: start services detached with output redirected (otherwise a tool call can hang); migrations are applied from
 the repo's `prisma/migrations` folders, so each run also tests them against legacy data.
 You do not need any of this when running the project normally with `docker compose up --build`.
+
+`phase6.mjs` (21 checks: password re-check, proxy rate limit, CORS) needs the real auth-service:
+`REAL_AUTH=1 timeout 120 /tmp/rx3/fresh.sh > /tmp/fresh.out 2>&1 < /dev/null` then `cd /tmp/rx3 && node phase6.mjs`.

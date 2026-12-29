@@ -11,12 +11,14 @@ export const MAX_PER_CUSTOMER_LIMIT = 20;
 // These are rough planning assumptions, not safety standards: configure them for your venues
 // and always check the venue's permitted occupancy with the local authority.
 export const SPACE_PER_PERSON_M2 = {
-  STANDING: positive(process.env.CAPACITY_M2_PER_PERSON_STANDING, 0.7),
+  STANDING: positive(process.env.CAPACITY_M2_PER_PERSON_STANDING, 0.5),
   SEATED: positive(process.env.CAPACITY_M2_PER_PERSON_SEATED, 1.0),
+  MIXED: positive(process.env.CAPACITY_M2_PER_PERSON_MIXED, 0.75),
 };
 
 // Organizers may override the assumption, but not go denser than this.
 export const MIN_SPACE_PER_PERSON_M2 = {
   STANDING: positive(process.env.CAPACITY_MIN_M2_PER_PERSON_STANDING, 0.4),
   SEATED: positive(process.env.CAPACITY_MIN_M2_PER_PERSON_SEATED, 0.6),
+  MIXED: positive(process.env.CAPACITY_MIN_M2_PER_PERSON_MIXED, 0.46),
 };

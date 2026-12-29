@@ -12,7 +12,7 @@
 import express from "express";
 import { z } from "zod";
 import { PrismaClient } from "@prisma/client";
-import { callInventory } from "./internalClient.js";
+import { callInventory, checkPassword } from "./internalClient.js";
 import { decryptDetails, encryptDetails, isConfigured, maskDetails } from "./payoutCrypto.js";
 
 const prisma = new PrismaClient();
@@ -78,6 +78,18 @@ const methodSchema = z.discriminatedUnion("type", [
     ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Not a valid IFSC code"),
   }).strict(),
 ]);
+
+// Changing where the money goes needs the password again, not just a logged-in session.
+// Never answers 401: clients treat that as an expired access token and retry.
+async function requirePassword(userId, password) {
+  if (typeof password !== "string" || !password) {
+    throw new PayoutError(400, "PASSWORD_REQUIRED", "Enter your password to change payout details");
+  }
+  const { status } = await checkPassword(userId, password);
+  if (status === "wrong") throw new PayoutError(403, "WRONG_PASSWORD", "Wrong password");
+  if (status === "locked") throw new PayoutError(429, "TOO_MANY_ATTEMPTS", "Too many wrong passwords. Try again in 15 minutes.");
+  if (status !== "ok") throw new PayoutError(503, "PASSWORD_CHECK_UNAVAILABLE", "Could not check your password. Please try again.");
+}
 
 // Which of the organizer's events have sales that may be withdrawn (payable) or not yet (held).
 async function organizerEvents(organizerId) {
@@ -183,8 +195,11 @@ organizerPayouts.get("/method", handle(async (req, res) => {
 
 organizerPayouts.put("/method", handle(async (req, res) => {
   requireKey();
-  const details = parse(methodSchema, req.body);
+  // The password is taken out first: it is not part of the details and must never be stored with them.
+  const { password, ...rest } = req.body ?? {};
+  const details = parse(methodSchema, rest); // validated first, so a typo does not use up a password attempt
   const organizerId = req.auth.userId;
+  await requirePassword(organizerId, password);
   const data = { type: details.type, encrypted: encryptDetails(organizerId, details), hint: maskDetails(details) };
   const method = await prisma.payoutMethod.upsert({ where: { organizerId }, create: { organizerId, ...data }, update: data });
   res.json({ method: methodDto(method) });
@@ -344,10 +359,19 @@ const rejectSchema = z.object({ reason: z.string().trim().min(3).max(300) }).str
 
 adminPayouts.post("/:id/reject", handle(async (req, res) => {
   const { reason } = parse(rejectSchema, req.body);
-  const payout = await move(prisma, req.params.id, ["REQUESTED", "IN_PROGRESS"], {
-    status: "REJECTED",
-    rejectedAt: new Date(),
-    rejectReason: reason,
+  const payout = await prisma.$transaction(async (tx) => {
+    const rejected = await move(tx, req.params.id, ["REQUESTED", "IN_PROGRESS"], {
+      status: "REJECTED",
+      rejectedAt: new Date(),
+      rejectReason: reason,
+    });
+    await tx.outboxEvent.create({
+      data: {
+        eventType: "payout.rejected",
+        payload: { payoutId: rejected.id, userId: rejected.organizerId, amountCents: rejected.amountCents, reason },
+      },
+    });
+    return rejected;
   });
   res.json({ payout: adminDto(payout) });
 }));

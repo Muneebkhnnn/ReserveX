@@ -3,6 +3,7 @@ import { createProxyMiddleware } from "http-proxy-middleware";
 import dotenv from "dotenv";
 import { rateLimiter } from "./middleware/rateLimiter.js";
 import { authenticate, requireRole, stripIdentityHeaders } from "./middleware/auth.js";
+import { cors, trustProxy } from "./middleware/network.js";
 
 dotenv.config();
 
@@ -31,6 +32,11 @@ const escapeHtml = (value) =>
 
 const app = express();
 app.disable("x-powered-by");
+trustProxy(app);
+app.use(cors());
+
+// Liveness only (Docker / Cloud Run), so it is before the rate limiter.
+app.get("/health", (req, res) => res.json({ status: "ok" }));
 
 // Identity headers are set only by this gateway, never by clients.
 app.use(stripIdentityHeaders);
@@ -90,7 +96,7 @@ app.post(
 );
 
 // Global client rate limiter
-app.use(rateLimiter({ name: "global", windowMs: 60_000, max: 60 }));
+app.use(rateLimiter({ name: "global", windowMs: 60_000, max: Number(process.env.RATE_LIMIT_GLOBAL_MAX) || 60 }));
 
 // Auth service. Only these routes work without a token; everything else under /api/auth
 // (/me, /logout-all, /organizer/*, /admin/*) needs a valid access token.

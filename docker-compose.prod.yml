@@ -1,0 +1,24 @@
+# One server: the built frontend and the API on one origin (no CORS needed). See docs/DEPLOY.md.
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  redis: { restart: unless-stopped }
+  auth-db: { restart: unless-stopped }
+  inventory-db: { restart: unless-stopped }
+  order-db: { restart: unless-stopped }
+  auth-service: { restart: unless-stopped }
+  inventory-service: { restart: unless-stopped }
+  order-service: { restart: unless-stopped }
+  notification-service: { restart: unless-stopped }
+  api-gateway:
+    restart: unless-stopped
+    environment:
+      TRUST_PROXY: "${TRUST_PROXY:-1}" # nginx below; 2 if something else (TLS proxy) sits in front of nginx
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api-gateway:3000
+    depends_on:
+      - api-gateway
+    ports:
+      - "${WEB_PORT:-80}:80"

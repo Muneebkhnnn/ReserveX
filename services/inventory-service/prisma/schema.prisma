@@ -26,6 +26,7 @@ enum EventCategory {
 enum VenueArrangement {
   STANDING
   SEATED
+  MIXED
 }
 
 model Event {

@@ -6,46 +6,40 @@ React 18 + Vite, plain JSX, hash routing. To continue in a new chat: upload the 
 - Quick way: start Docker Desktop, then in the project root run `node start.mjs`. It asks for the Stripe test key and the
   Resend key, writes the env files, starts Docker, forwards Stripe webhooks (CLI from a Docker image) and starts Vite.
 - Manual way: copy `fill-me.env.example` to `fill-me.env`, fill it, `node apply-env.mjs`, `docker compose up --build`,
-  `stripe listen --forward-to localhost:4003/webhooks/stripe` (put its `whsec_` in `fill-me.env`, rerun the script,
+  `stripe listen --forward-to localhost:3000/api/orders/webhooks/stripe` (put its `whsec_` in `fill-me.env`, rerun the script,
   `docker compose up -d`). Then `cd frontend && npm install && npm run dev`.
 - Mock data only: set `VITE_MOCK=true` in `frontend/.env`.
 
 ## Files
-`src/api.js` requests and token refresh, `src/mock.js` mock data, `src/main.jsx` main screens,
-`src/extra.jsx` waitlist, event management, admin payouts,
-`src/more.jsx` search, event form, tickets / images, organizer payouts, password reset, `src/shared.jsx` helpers.
+`src/api.js` requests and token refresh, `src/mock.js` mock data, `src/main.jsx` routing, `src/events.jsx` list, event page,
+waitlist, `src/account.jsx` orders, login, admin, `src/organizer.jsx` overview and manage page, `src/eventForm.jsx` form and
+capacity estimator, `src/payouts.jsx`, `src/scanner.jsx` camera QR, `src/shared.jsx`, `src/styles.css`.
+Routes: `#`, `#event/<id>`, `#orders`, `#organizer`, `#manage/<id>`, `#account`.
 
 ## Done
-User: register, log in, password reset, resend verification, search / filter / page events, book with promo code, pay,
-cancel order, QR tickets, waitlist. Organizer: apply, create, edit, delete draft, publish, pause, resume, cancel, sales,
-tickets, refund and waitlist counts, check-in by typed code, percent and fixed promo codes, images, payout details
-(UPI / bank / PayPal), withdraw, history. Admin: approve / reject organizers, approve / reject / mark payouts paid.
+Everything planned: all earlier flows, plus camera QR check-in (`jsqr`), capacity estimator, organizer totals and sales chart,
+promo limit editing, pagination (events, orders, organizer events, payouts, tickets), event page, password on payout
+details, Stripe return messages, new design. Production build: `Dockerfile` + `nginx.conf.template` (see `docs/DEPLOY.md`).
 
-## Not done
-Camera QR scanning, capacity estimator, organizer overview totals (`/host/stats`), stats chart over time, editing
-limits on a promo code, pages beyond the first for orders / organizer events / payouts, a separate event page, design polish.
-
-## Verified 2026-12-27
-Clicked through in headless Chromium against the real auth, gateway, inventory, order and notification code on real
-Postgres and Redis: register, organizer approve / reject, create / publish / pause / resume / edit / delete draft, promo,
-image upload, booking, payment webhook, tickets, check-in, cancel order, waitlist join / offer / claim, payout details,
-withdraw, admin approve / mark paid, event cancel with refunds, password reset.
-
-Fixed: saving payout details always failed (the form sent an extra `kind` field); the "Claim your tickets" button was
-hidden when an offer left other tickets free (now remembered per browser, so claiming from another browser still needs
-the event to be sold out).
+## Verified 2026-12-28
+60 checks in headless Chromium against the real service code on real Postgres and Redis (real auth-service), including
+camera scanning with a fake camera showing a real ticket QR, the build behind nginx, a cross-origin build and mock mode.
 
 ## Not verified
-Stand-ins were used for the Prisma client, Stripe, Resend and Cloudinary, and Docker was not available. So
-`docker compose up --build`, real Stripe Checkout, real emails, real image upload and `start.mjs` on a real Docker
-(it was only dry-run) are still to be checked.
+Docker (images, Compose startup, the new `start.mjs`), real Prisma, Stripe, Resend and Cloudinary, a real phone or webcam,
+browsers other than Chromium.
+
+## Camera on a phone
+Browsers allow the camera only on https or `localhost`, so `http://<laptop-ip>:5173` will not work. A laptop webcam on
+localhost works. For a phone, use a deployed https URL, or a tunnel (add its host to `server.allowedHosts` in
+`vite.config.js`).
 
 ## Test order
-1. Register, apply to organize. 2. Log in as admin, approve. 3. Log in again as organizer, create and publish.
-4. Book, pay with 4242 4242 4242 4242, Refresh in My orders, show tickets. 5. Paste a code into check-in.
-6. Cancel an event with a paid order and check the refund.
-7. Withdraw: use another event that starts a few minutes from now and has a short end time, with a paid order
-   (needs $10 after the fee). Wait until it ends (`PAYOUT_DELAY_DAYS=0`), then withdraw.
-8. As admin, approve and mark paid.
+1. Register, apply to organize. 2. Log in as admin, approve. 3. Log in as organizer, create and publish (try the capacity estimator).
+4. Add a promo code. Book it as a customer, pay with 4242 4242 4242 4242, show tickets.
+5. Organizer > event > Check-in > Scan with camera. 6. Sales tab: chart.
+7. Save payout details with a wrong then right password (5 wrong tries lock it for 15 minutes).
+8. Withdraw: use an event with a short end time and at least $10 after the fee; after it ends (`PAYOUT_DELAY_DAYS=0`) withdraw.
+9. As admin reject it (check the email), withdraw again, approve, mark paid. 10. Cancel an event with a paid order, check the refund.
 
-The public event list is cached for 5 seconds; reload if ticket counts look old. "Too many requests" clears within a minute.
+The public event list is cached for 5 seconds. "Too many requests" clears within a minute.

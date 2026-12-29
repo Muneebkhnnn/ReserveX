@@ -54,7 +54,8 @@ const held = (eventId) => Number(sql("inv_test", `SELECT COUNT(*) FROM "Ticket" 
 let r;
 const pg = require("pg");
 const ADMIN = tok("admin-1", "ADMIN");
-const mine = (m, p, body, token = ORG) => gw(m, "/api/payouts" + p, token, body);
+const withPassword = (m, p, body) => (m === "PUT" && p === "/method" ? { password: "correct-password", ...body } : body);
+const mine = (m, p, body, token = ORG) => gw(m, "/api/payouts" + p, token, withPassword(m, p, body));
 const admin = (m, p, body, token = ADMIN) => gw(m, "/api/admin/payouts" + p, token, body);
 const endAgo = (id, days) => sql("inv_test", `UPDATE "Event" SET "startsAt" = (NOW() AT TIME ZONE 'UTC') - INTERVAL '${days * 24 + 2} hours', "endsAt" = (NOW() AT TIME ZONE 'UTC') - INTERVAL '${days * 24} hours' WHERE id='${id}'`);
 async function paid(user, eventId, quantity) {
@@ -82,6 +83,13 @@ ok((await mine("GET", "/method", undefined, U("a"))).status === 403, "a customer
 ok((await gw("GET", "/api/payouts/balance")).status === 401, "anonymous -> 401");
 ok((await admin("GET", "", undefined, ORG)).status === 403, "an organizer cannot use the admin routes");
 ok((await gw("GET", "/api/orders/admin/payouts", ADMIN)).status === 404 && (await gw("GET", "/api/orders/payouts/balance", ORG)).status === 404, "no second path through /api/orders");
+
+const change = (password) => gw("PUT", "/api/payouts/method", ORG, { type: "UPI", upiId: "thief@okaxis", ...(password !== undefined && { password }) });
+r = await change();
+ok(r.status === 400 && r.json.code === "PASSWORD_REQUIRED", "changing details without a password -> 400", r.text);
+r = await change("guess-123");
+ok(r.status === 403 && r.json.code === "WRONG_PASSWORD", "wrong password -> 403 (not 401)", r.text);
+ok((await mine("GET", "/method")).json.method.hint === "••••ao@okaxis", "details unchanged");
 
 console.log("\n--- balance");
 const show = await mk(), later = await mk(), small = await mk({ price: 500 });
@@ -146,6 +154,9 @@ ok((await admin("POST", `/${p2.id}/reject`, {})).status === 400, "a rejection ne
 r = await admin("POST", `/${p2.id}/reject`, { reason: "UPI id bounced" });
 b = await balance();
 ok(r.json.payout.status === "REJECTED" && b.availableCents === 1800, "rejected amount returns to the balance", JSON.stringify(b));
+
+const bounced = await until(() => emails().find((e) => e.to === "org-5@test.local" && e.subject.includes("not approved") && e.html.includes(p2.id)));
+ok(bounced && bounced.html.includes("UPI id bounced") && bounced.html.includes("$18.00"), "rejection emailed with amount and reason", JSON.stringify(bounced));
 
 console.log("\n--- no refunds after money can have left");
 r = await host("POST", `/events/${show}/cancel`);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { MAX_PER_CUSTOMER_LIMIT, MAX_TICKETS_PER_EVENT } from "./limits.js";
 
 export const CATEGORIES = ["CONCERT", "FESTIVAL", "CLUB", "HOUSE", "SPORTS", "OTHER"];
-export const ARRANGEMENTS = ["STANDING", "SEATED"];
+export const ARRANGEMENTS = ["STANDING", "SEATED", "MIXED"];
 
 // ISO 8601 with an explicit offset, e.g. 2027-03-14T19:30:00+05:30 or ...Z
 const dateTime = z

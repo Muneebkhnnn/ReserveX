@@ -70,3 +70,21 @@ export async function lookupUserEmail(userId) {
     return { status: "unavailable", email: null };
   }
 }
+
+// { status: "ok" | "wrong" | "locked" | "unavailable" }. Never logs the password.
+export async function checkPassword(userId, password) {
+  try {
+    const res = await fetch(`${AUTH_URL}/users/${encodeURIComponent(userId)}/verify-password`, {
+      method: "POST",
+      headers: internalHeaders(),
+      body: JSON.stringify({ password }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.status === 429) return { status: "locked" };
+    if (!res.ok) return { status: "unavailable" };
+    return { status: (await res.json()).valid === true ? "ok" : "wrong" };
+  } catch (err) {
+    console.error("checkPassword: failed to reach auth-service:", err.message);
+    return { status: "unavailable" };
+  }
+}

@@ -18,7 +18,7 @@ function ticketFulfillmentJobFor(event) {
 // These events send the buyer an email, but their payload has no address yet.
 function needsEmail(event) {
   return (
-    ["order.failed", "order.refund_pending", "order.refunded", "order.event_updated", "waitlist.offered", "payout.paid"].includes(event.eventType) ||
+    ["order.failed", "order.refund_pending", "order.refunded", "order.event_updated", "waitlist.offered", "payout.paid", "payout.rejected"].includes(event.eventType) ||
     (event.eventType === "order.cancelled" && event.payload.reason === "EVENT_CANCELLED")
   );
 }

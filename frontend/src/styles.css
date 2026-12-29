@@ -1,8 +1,46 @@
-body{margin:0;background:#eef0fa;color:#1b2150;font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
-nav{display:flex;flex-wrap:wrap;gap:20px;padding:16px 24px;background:#1b2150}nav *{color:#fff}
-main{max-width:720px;margin:auto;padding:16px}h1{font-size:2.2rem}h2{margin:0}
-article{display:flex;flex-wrap:wrap;background:#fff;margin:16px 0;border-radius:12px}
-article>div{flex:1 1 260px;padding:20px}article form{flex:0 0 190px;padding:20px;border-left:3px dashed #ff4f79;flex-direction:column}
-section{background:#fff;padding:20px;margin:16px 0}form{display:flex;flex-wrap:wrap;gap:8px}
-input,button{font:inherit;padding:8px 12px;border:1px solid #1b2150;border-radius:6px;min-width:0}
-button{background:#ff4f79;font-weight:700;cursor:pointer}button:disabled{opacity:.5}label{display:grid}figure img{max-width:200px}code{word-break:break-all}
+:root{--ink:#161a44;--paper:#eef0fa;--card:#fff;--pink:#ff4f79;--muted:#515781;--line:#c9cde6;--green:#0c6b4d;--red:#a80f36;--amber:#ffdf8f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;padding:12px max(16px,calc(50% - 424px));background:var(--ink)}
+nav a{color:#fff;text-decoration:none;padding:4px 0;border-bottom:3px solid transparent}
+nav a[aria-current]{border-color:var(--pink)}
+nav .brand{font-weight:800;font-size:1.35rem;margin-right:auto}
+main{max-width:880px;margin:auto;padding:16px 16px 96px}
+h1{font-size:clamp(2.1rem,7vw,3.6rem);font-weight:800;line-height:1.05;letter-spacing:-.02em;margin:24px 0 16px;overflow-wrap:anywhere}
+h2{font-size:1.45rem;line-height:1.2;margin:16px 0 8px}h3{margin:16px 0 8px}p{margin:8px 0}a{color:inherit}
+.muted{color:var(--muted);font-size:.92rem}.prose{max-width:65ch;white-space:pre-line}
+.row{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:8px 0}.between{justify-content:space-between;align-items:center}
+.panel{background:var(--card);border-radius:8px;padding:16px 20px;margin:12px 0}
+input,select,textarea,button,.button{font:inherit;color:inherit;padding:8px 12px;border:1.5px solid var(--ink);border-radius:6px;background:var(--card);min-width:0;max-width:100%}
+button,.button{font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
+.primary{background:var(--pink);border-color:var(--pink)}
+.danger{color:var(--red);border-color:var(--red)}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+label{display:grid;gap:2px;font-size:.88rem}label input,label select,label textarea{font-size:1rem}
+.password-field{display:flex;align-items:stretch;gap:6px}.password-field input{flex:1;min-width:0}.password-toggle{white-space:nowrap}
+summary{cursor:pointer;font-weight:700;padding:4px 0}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin:12px 0}.wide{grid-column:1/-1}.fields>button{justify-self:start}
+/* the ticket: date block, details, tear-off stub with punched notches */
+.ticket{display:grid;grid-template-columns:88px 1fr 150px;background:var(--card);border-radius:10px;margin:14px 0;overflow:hidden}
+.date{display:grid;place-content:center;text-align:center;background:var(--ink);color:#fff}.date b{font-size:2.2rem;line-height:1}
+.info{padding:14px 18px;min-width:0;overflow-wrap:anywhere}.info h2{margin-top:0}.info h2 a{text-decoration:none}.info h2 a:hover{text-decoration:underline}
+.stub{position:relative;display:grid;place-content:center;justify-items:center;gap:6px;padding:14px;border-left:2px dashed var(--pink)}
+.stub strong{font-size:1.6rem}
+.stub::before,.stub::after{content:"";position:absolute;left:-10px;width:18px;height:18px;border-radius:50%;background:var(--paper)}
+.stub::before{top:-9px}.stub::after{bottom:-9px}
+.status{padding:2px 10px;border-radius:99px;background:var(--line);font-size:.85rem;font-weight:700;text-transform:capitalize}
+.status.PAID,.status.PUBLISHED{background:#c8ecdd;color:var(--green)}.status.PENDING,.status.PAUSED,.status.REFUND_PENDING{background:var(--amber)}
+.status.CANCELLED,.status.FAILED{background:#fbd5de;color:var(--red)}
+.numbers{display:flex;flex-wrap:wrap;gap:12px 32px;margin:12px 0}.numbers dt{color:var(--muted);font-size:.85rem}.numbers dd{margin:0;font-size:1.4rem;font-weight:700}
+.tabs{border-bottom:2px solid var(--line);gap:4px;margin-top:24px}.tabs button{border:0;border-radius:0;background:none;border-bottom:4px solid transparent}.tabs [aria-selected=true]{border-color:var(--pink)}
+.chart{margin:16px 0;background:var(--card);padding:16px;border-radius:8px}.chart svg{width:100%;height:160px;display:block;border-bottom:1.5px solid var(--ink)}.chart rect{fill:var(--pink)}.chart rect:hover{fill:var(--ink)}
+.hero{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px}
+.thumb{padding:2px;width:64px}.thumb img{width:100%;display:block}.thumb[aria-pressed=true]{border-color:var(--pink)}
+.qr{margin:8px 0;display:grid;justify-items:center;gap:4px;width:220px;max-width:100%}.qr img{width:100%}.qr code{font-size:.75rem;word-break:break-all;text-align:center}
+.camera{width:100%;max-width:420px;display:block;margin:12px 0;border-radius:10px;background:var(--ink)}
+.scan{font-size:1.4rem;font-weight:800;padding:16px;border-radius:8px;color:#fff;background:var(--green)}.scan.no{background:var(--red)}
+.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(520px,calc(100% - 32px));background:var(--ink);color:#fff;border-color:var(--ink)}
+.toast.no{background:var(--red);border-color:var(--red)}
+pre{white-space:pre-wrap;word-break:break-all}
+@media (max-width:560px){.ticket{grid-template-columns:64px 1fr}.stub{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;border-left:0;border-top:2px dashed var(--pink)}.stub::before,.stub::after{display:none}}

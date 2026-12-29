@@ -3,44 +3,30 @@
 Last updated after **Phase 5, part 5 (dashboard refunds and chargebacks)**. This file is the starting point for
 continuing the work, for example in a new chat.
 
-## First real run (2026-12-27)
+## Latest: 2026-12-28, feature complete except ticket tiers
 
-A frontend now exists. `frontend/FRONTEND.md` overrides this file on anything frontend-related.
+`frontend/FRONTEND.md` overrides this file on anything frontend-related. Added:
 
-- [x] Browser test of all main flows against the real service code (details and two fixes in `FRONTEND.md`).
-- [x] `start.mjs` added: env files, Docker, Stripe webhooks and frontend in one command (dry-run only).
-- [x] Work committed.
-- [ ] `node start.mjs` on a machine with Docker: images build, Prisma migrations apply, all services start.
-- [ ] Real Stripe payment and refund, real email, real Cloudinary upload, QR scan from a phone.
+- [x] Frontend gaps and design (see `FRONTEND.md`).
+- [x] Email to the organizer on a rejected payout (`payout.rejected`).
+- [x] Password re-check on `PUT /api/payouts/method` (body field `password`). auth-service `passwordCheck.js`: 5 tries per
+      15 minutes per user in Redis, fails closed; wrong password is 403 so clients do not treat it as an expired token.
+- [x] Gateway: `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_GLOBAL_MAX`, `GET /health` (`middleware/network.js`).
+- [x] Compose publishes only the gateway on 127.0.0.1; `docker-compose.debug.yml`, `docker-compose.prod.yml`, frontend
+      Dockerfile, `.dockerignore` files, `docs/DEPLOY.md`. `start.mjs` forwards Stripe over the Compose network.
+- [x] Tests: 434 checks in the earlier suites, 21 in `dev-harness/phase6.mjs`, 60 browser checks (scripts not kept in repo).
+- [ ] `node start.mjs` on a machine with Docker.
+- [ ] Real Stripe payment and refund, email, Cloudinary upload, QR scan from a phone, `load-test.js`.
+- [ ] Deploy (follow `docs/DEPLOY.md`).
+
+The changes of 2026-12-28 are not committed yet; review with `git diff`.
 
 ## Continuing in a new chat
 
 Upload the project and say: "Read docs/PROGRESS.md and frontend/FRONTEND.md, then continue."
+Left: the three unticked items above. Ticket tiers were left out on purpose.
 
-**Left to do, in order:**
-1. Run `node start.mjs` on a machine with Docker and fix whatever breaks (section 5).
-2. Check the real services: Stripe payment and refund, email, Cloudinary upload, QR scan from a phone, `load-test.js`.
-3. Before redeploying to GCP:
-   - set the new env vars (`TICKET_SIGNING_SECRET`, `PAYOUT_ENCRYPTION_KEY`, `ADMIN_*`, `CLOUDINARY_*`) and webhook events;
-   - remove published internal ports and use real secrets;
-   - decide how to host the frontend (it relies on the Vite proxy: serve `/api` on the same origin, or add CORS);
-   - check the gateway rate limit: it keys anonymous and global limits on `req.ip` without `trust proxy`, so behind a
-     proxy all users would likely share one 60/min limit (seen in code, not tested).
-4. Optional: frontend gaps (list in `FRONTEND.md`), ticket tiers, email on a rejected payout, password re-check before
-   changing payout details.
-
-## Start here
-
-**State:** every planned backend feature is built. Only ticket tiers (an optional stretch) is not. It has been tested
-in a sandbox with fake Stripe / Resend / Cloudinary and a Prisma stand-in, **not yet on Docker with the real services**,
-and the work was committed on 2026-12-27.
-
-**Next, in this order:**
-1. ~~Commit~~ done 2026-12-27.
-2. `node start.mjs` (or `docker compose up --build`) and fix what breaks (section 5 lists the likely places).
-3. Work through the checklist under "What is left" in `README.md`.
-4. Before deploying: remove published internal ports, use real secrets.
-5. Optional: ticket tiers, CORS, password re-check before changing payout details, email on a rejected payout.
+## Background
 
 Goal: extend ReserveX from a concurrency demo into an event platform where organizers publish events and
 customers book general-admission tickets, keeping the high-concurrency booking core. The original scope was backend only; a frontend was added later. Original deadline: about one week from 2026-11-07, followed by the owner's own testing.
@@ -167,7 +153,7 @@ customers book general-admission tickets, keeping the high-concurrency booking c
   `updateEvent` freezes the dates of ended events and refuses an end in the past.
 - api-gateway: `/api/payouts` (ORGANIZER), `/api/admin/payouts` (ADMIN). notification-service: two templates.
 - A withdrawal takes the whole balance. The fee is stored per request, so a new rate only affects unwithdrawn money.
-- Not built: partial withdrawals, email on rejection, key rotation,
+- Not built: partial withdrawals, key rotation,
   second-factor or cool-down when payout details change.
 
 ### Phase 5, part 5 — dashboard refunds and chargebacks (done)
@@ -206,13 +192,12 @@ phase 3: 89, phase 4 refunds: 73, phase 4 stats: 44, phase 4 extras: 69, phase 5
 6. **Ticket tiers** (stretch, not built). Conflicts with the original "one price per event" scope; seat maps are out of scope.
 
 ### Cross-cutting / before calling it finished
-- Before deploying: remove the published internal service, database and Redis ports in `docker-compose.yml`, and use real
-  passwords and secrets.
+- Internal ports are no longer published. Before deploying: use real passwords and secrets.
 - Done after Phase 5 part 3: `POST /tickets/:id/reserve` now requires `x-internal-secret` (`test.js` needs
   `INTERNAL_SERVICE_SECRET` in its environment).
 - Run everything on the real stack (`docker compose up --build`) and fix whatever Prisma/Docker/Stripe/Resend
   surprises appear (see section 5).
-- Optional: CORS configuration when the frontend arrives; asymmetric JWT keys; per-event currency; GCP deployment
+- Optional: asymmetric JWT keys; per-event currency; GCP deployment
   notes (secrets in Secret Manager, Memorystore for Redis, shared `JWT_SECRET` / `INTERNAL_SERVICE_SECRET`).
 - Frontend: built, see `frontend/FRONTEND.md`.
 

@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { prisma } from "./db.js";
 import { requireInternalSecret } from "./gatewayAuth.js";
 import { wrap } from "./http.js";
+import { verifyPassword } from "./passwordCheck.js";
 import authRoutes from "./routes/auth.js";
 import organizerRoutes from "./routes/organizer.js";
 import adminRoutes from "./routes/admin.js";
@@ -32,6 +33,9 @@ app.get(
     res.json({ user });
   })
 );
+
+// Service-to-service only, like the lookup above.
+app.post("/users/:id/verify-password", requireInternalSecret, wrap(verifyPassword));
 
 app.use("/organizer", organizerRoutes);
 app.use("/admin", adminRoutes);

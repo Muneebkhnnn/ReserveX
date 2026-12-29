@@ -262,6 +262,23 @@ const worker = new Worker(
       return;
     }
 
+    if (job.name === "payout.rejected") {
+      const { payoutId, email, amountCents, reason } = job.data;
+      if (!email) {
+        console.warn(`No email on file for payout ${payoutId}, skipping send`);
+        return;
+      }
+      await sendEmail({
+        to: email,
+        subject: "Your ReserveX payout request was not approved",
+        html: `<p>Your withdrawal of <strong>${escapeHtml(money(amountCents))}</strong> was rejected.</p>
+          <p>Reason: ${escapeHtml(reason)}</p>
+          <p>The amount is back in your balance, so you can request it again once this is sorted out.</p>
+          <p>Request: <code>${escapeHtml(payoutId)}</code></p>`,
+      });
+      return;
+    }
+
     const authTemplate = authEmailTemplates[job.name];
     if (authTemplate) {
       if (!job.data.email) {

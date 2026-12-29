@@ -77,10 +77,10 @@ The planned backend features are built. What remains is verification and clean-u
 
 **2. Before deploying**
 
-- [ ] Remove the published internal service, database and Redis ports from `docker-compose.yml`
+- [x] Internal ports are not published (`docker-compose.debug.yml` opens them locally). See [`docs/DEPLOY.md`](docs/DEPLOY.md)
 - [ ] Use real passwords and secrets (on GCP, keep them in Secret Manager)
 
-Optional: ticket tiers, CORS (needed once there is a frontend), a password re-check before changing payout details, an email when a payout is rejected. A basic React frontend is in `frontend/` (see `frontend/FRONTEND.md`).
+Optional: ticket tiers. A React frontend is in `frontend/` (see `frontend/FRONTEND.md`).
 
 ## Main ticket lifecycle
 
@@ -457,7 +457,7 @@ GET    /api/host/stats?status=&page=&limit=                    all events at a g
 GET    /api/host/events/:id/tickets?status=&page=&limit=
 ```
 
-Event fields: `title`, `description`, `category` (`CONCERT`, `FESTIVAL`, `CLUB`, `HOUSE`, `SPORTS`, `OTHER`), `startsAt` / `endsAt` (ISO 8601 with timezone), `venueName`, `venueAddress`, `city`, `price` (one price per event, in cents, USD), `totalTickets`, `maxPerCustomer`, and the optional capacity-planning fields `venueAreaM2`, `venueArrangement` (`STANDING` / `SEATED`) and `verifiedMaxOccupancy`.
+Event fields: `title`, `description`, `category` (`CONCERT`, `FESTIVAL`, `CLUB`, `HOUSE`, `SPORTS`, `OTHER`), `startsAt` / `endsAt` (ISO 8601 with timezone), `venueName`, `venueAddress`, `city`, `price` (one price per event, in cents, USD), `totalTickets`, `maxPerCustomer`, and the optional capacity-planning fields `venueAreaM2`, `venueArrangement` (`STANDING` / `SEATED` / `MIXED`) and `verifiedMaxOccupancy`.
 
 Rules:
 
@@ -476,7 +476,7 @@ Rules:
 - **Check-in.** `200` means let the person in. Otherwise: `400 INVALID_TICKET`, or `409` with `WRONG_EVENT`, `ALREADY_CHECKED_IN` (with `checkedInAt`), `EVENT_CANCELLED`, `TICKET_VOIDED` or `NOT_SOLD`; `503 TICKETING_NOT_CONFIGURED` without `TICKET_SIGNING_SECRET`. Scanning has its own gateway limit (600/minute per organizer account) instead of the per-IP one, because a venue's scanners share an address.
 - Other organizers' events return `404`, as if they did not exist.
 
-**Capacity estimator.** `POST /api/host/capacity-estimate` with `{ areaM2, arrangement, spacePerPersonM2?, declaredMaxOccupancy? }` returns `floor(area / space per person)` using configurable assumptions (default 0.7 m² standing, 1.0 m² seated, gross including aisles). You subtract stages, walkways and equipment from the area yourself. A `declaredMaxOccupancy` (for example from a venue permit) caps the recommendation, and the same number caps `totalTickets` when you create or edit an event. ReserveX cannot verify that number, it only enforces it. The estimate is advisory: a ticket total above it only produces a warning, and the response always carries a reminder to check local safety rules.
+**Capacity estimator.** `POST /api/host/capacity-estimate` with `{ areaM2, arrangement, spacePerPersonM2?, declaredMaxOccupancy? }` returns `floor(area / space per person)` using configurable assumptions (default 0.5 m² standing, 1.0 m² seated, 0.75 m² mixed, gross including aisles). You subtract stages, walkways and equipment from the area yourself. A `declaredMaxOccupancy` (for example from a venue permit) caps the recommendation, and the same number caps `totalTickets` when you create or edit an event. ReserveX cannot verify that number, it only enforces it. The estimate is advisory: a ticket total above it only produces a warning, and the response always carries a reminder to check local safety rules.
 
 ### Waitlist (bearer token)
 
@@ -803,7 +803,7 @@ The Prisma-backed services run `prisma migrate deploy` during container startup,
 Inventory and order services expose health endpoints internally:
 
 ```text
-http://localhost:4002/health
+http://localhost:4002/health   # needs docker-compose.debug.yml
 http://localhost:4003/health
 ```
 
@@ -820,7 +820,7 @@ http://localhost:3000
 Install and authenticate the Stripe CLI, then run:
 
 ```bash
-stripe listen --forward-to localhost:4003/webhooks/stripe
+stripe listen --forward-to localhost:3000/api/orders/webhooks/stripe
 ```
 
 Stripe CLI will print a webhook signing secret such as:

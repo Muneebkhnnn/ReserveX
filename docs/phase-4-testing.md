@@ -4,7 +4,7 @@ Prerequisites: `docker compose up --build`, an organizer token (`ORG`), customer
 forwarding webhooks with the refund events included (the default for `stripe listen`):
 
 ```bash
-stripe listen --forward-to localhost:4003/webhooks/stripe
+stripe listen --forward-to localhost:3000/api/orders/webhooks/stripe
 ```
 
 Use Stripe's test card `4242 4242 4242 4242` for the payments below.

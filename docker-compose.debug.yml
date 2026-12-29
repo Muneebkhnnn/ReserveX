@@ -1,0 +1,19 @@
+# Local debugging only (test.js, queue-test.js, psql, redis-cli). Never use on a server.
+#   docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
+services:
+  redis:
+    ports: ["127.0.0.1:6379:6379"]
+  auth-db:
+    ports: ["127.0.0.1:5433:5432"]
+  inventory-db:
+    ports: ["127.0.0.1:5434:5432"]
+  order-db:
+    ports: ["127.0.0.1:5435:5432"]
+  auth-service:
+    ports: ["127.0.0.1:4001:4001"]
+  inventory-service:
+    ports: ["127.0.0.1:4002:4002"]
+  order-service:
+    ports: ["127.0.0.1:4003:4003"]
+  notification-service:
+    ports: ["127.0.0.1:4004:4004"]
