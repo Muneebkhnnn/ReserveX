@@ -169,7 +169,7 @@ app.post("/:id/pay", async (req, res) => {
             const recheck = await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId).catch(() => null);
             if (recheck?.payment_status === "paid") {
               return res.status(409).json({ error: "Payment already completed; confirmation is being processed" });
-            }
+            } 
             if (recheck?.status === "open") {
               return res.status(409).json({ error: "Payment window expired. Please reserve the ticket again." });
             }

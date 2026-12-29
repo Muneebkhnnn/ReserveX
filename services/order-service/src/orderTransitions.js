@@ -8,7 +8,7 @@ export async function transitionOrderToPaid(tx, { orderId, paymentIntentId, user
   const order = await tx.order.findUnique({ where: { id: orderId } });
 
   // Add the order.paid event to the OutboxEvent table so the relay can publish it to
-// the notification and ticket-fulfillment queues.
+  // the notification and ticket-fulfillment queues.
   await tx.outboxEvent.create({
     data: {
       eventType: "order.paid",
