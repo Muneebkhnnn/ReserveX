@@ -2,7 +2,9 @@ import { PrismaClient } from "@prisma/client";
 import { stripe } from "./stripe.js";
 import { cancelSessionExpiry } from "./sessionExpiryQueue.js";
 import { resolveUserEmail } from "./internalClient.js";
-import { transitionOrderToPaid, transitionOrderToFailed } from "./orderTransitions.js";
+import { transitionOrderToPaid, transitionOrderToFailed, FAILURE_REASONS } from "./orderTransitions.js";
+import { sweepCancelledEvents } from "./eventCancellation.js";
+import { retryStuckRefunds } from "./refunds.js";
 
 const prisma = new PrismaClient();
 
@@ -81,7 +83,9 @@ async function reconcileOrder(orderId) {
 }
 
 async function reconcileNeverStartedOrder(orderId) {
-  const order = await prisma.$transaction((tx) => transitionOrderToFailed(tx, { orderId }));
+  const order = await prisma.$transaction((tx) =>
+    transitionOrderToFailed(tx, { orderId, reason: FAILURE_REASONS.RESERVATION_EXPIRED })
+  );
   if (order) {
     console.log(
       `orderReconciliation: failed abandoned order ${order.id} (reservation timed out, payment was never started)`
@@ -149,6 +153,10 @@ async function reconcileOnce() {
       )
     );
   }
+
+  // Orders of cancelled events that still need to be cancelled or refunded, and refunds that got stuck.
+  await sweepCancelledEvents().catch((err) => console.error("orderReconciliation: cancelled-event sweep failed:", err.message));
+  await retryStuckRefunds().catch((err) => console.error("orderReconciliation: refund retry failed:", err.message));
 }
 
 

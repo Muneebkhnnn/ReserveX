@@ -7,9 +7,69 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum Role {
+  USER
+  ORGANIZER
+  ADMIN
+}
+
+// Organizer onboarding: USER applies -> PENDING -> admin approves (role becomes ORGANIZER) or rejects.
+enum OrganizerStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
   passwordHash String
   createdAt    DateTime @default(now())
+
+  role          Role    @default(USER)
+  emailVerified Boolean @default(false)
+
+  organizerStatus     OrganizerStatus @default(NONE)
+  organizerName       String?
+  organizerNote       String?
+  organizerReviewNote String?
+  organizerAppliedAt  DateTime?
+  organizerReviewedAt DateTime?
+
+  refreshTokens RefreshToken[]
+  authTokens    AuthToken[]
+}
+
+// Opaque refresh tokens: only the SHA-256 hash is stored. Rotated on every use;
+// presenting an already-revoked token revokes the whole user's sessions (reuse detection).
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// Single-use tokens for email verification and password reset (hash only).
+model AuthToken {
+  id        String        @id @default(uuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@index([userId, type])
 }

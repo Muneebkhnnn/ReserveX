@@ -1,12 +1,18 @@
 import express from "express";
 import dotenv from "dotenv";
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "./db.js";
 import { withLock } from "./lock.js";
+import { HttpError } from "./http.js";
+import hostRoutes from "./routes/host.js";
+import eventRoutes from "./routes/events.js";
+import { createBookingRouter } from "./routes/booking.js";
+import { startEventOutbox } from "./eventOutbox.js";
+import waitlistRoutes from "./routes/waitlist.js";
+import { startWaitlistWorker } from "./waitlist.js";
 
 dotenv.config();
 const app = express();
 app.use(express.json());
-const prisma = new PrismaClient();
 
 const RESERVATION_HOLD_MS = 2 * 60 * 1000; 
 
@@ -49,7 +55,8 @@ function shedLoad(req, res, next) {
 // 2) Postgres is the correctness guarantee: ONE atomic statement that reserves the ticket
 //    only if it is AVAILABLE. FOR UPDATE SKIP LOCKED makes losers return instantly
 //    (0 rows) instead of waiting, so every connection is held for ~1 round trip.
-app.post("/tickets/:id/reserve", shedLoad, async (req, res) => {
+// Internal only, like the other legacy routes: userId comes from the body, and this port is reachable directly.
+app.post("/tickets/:id/reserve", requireInternalSecret, shedLoad, async (req, res) => {
   const { id } = req.params;
   const { userId } = req.body || {};
 
@@ -71,9 +78,12 @@ app.post("/tickets/:id/reserve", shedLoad, async (req, res) => {
             "paymentStatus" = 'NONE',
             "updatedAt" = NOW()
         WHERE id = (
-          SELECT id FROM "Ticket"
-          WHERE id = ${id} AND status = 'AVAILABLE'
-          FOR UPDATE SKIP LOCKED 
+          SELECT t.id FROM "Ticket" t
+          JOIN "Event" e ON e.id = t."eventId"
+          WHERE t.id = ${id} AND t.status = 'AVAILABLE'
+            AND e.status = 'PUBLISHED'                       -- paused / cancelled / draft events do not sell
+            AND e."startsAt" > (NOW() AT TIME ZONE 'UTC')    -- sales close when the event starts
+          FOR UPDATE OF t SKIP LOCKED
         )
         RETURNING *
       `;
@@ -102,12 +112,13 @@ app.post("/tickets/:id/reserve", shedLoad, async (req, res) => {
   }
 });
 
-app.get("/tickets/:id", async (req, res) => {
+// Internal only: the ticket row includes who holds it, which the public must not see.
+app.get("/tickets/:id", requireInternalSecret, async (req, res) => {
   const { id } = req.params;
   try {
     const ticket = await prisma.ticket.findUnique({
       where: { id },
-      include: { event: { select: { id: true, name: true, price: true } } },
+      include: { event: { select: { id: true, name: true, price: true, status: true, startsAt: true } } },
     });
     if (!ticket) return res.status(404).json({ error: "Ticket not found" });
     res.json({ ticket });
@@ -244,7 +255,31 @@ setInterval(async () => {
   }
 }, SWEEP_INTERVAL_MS);
 
+// Event management for organizers (the gateway requires an ORGANIZER token for /api/host) and the public event catalogue.
+app.use("/host", hostRoutes);
+app.use("/events", eventRoutes);
+app.use("/waitlist", waitlistRoutes);
+// Multi-ticket booking API used by order-service (internal secret required).
+app.use("/bookings", createBookingRouter({ shedLoad }));
+
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
+  if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Malformed JSON body" });
+  if (err.type === "entity.too.large") return res.status(413).json({ error: "Request body is too large (images: 5 MB at most)" });
+  if (["P2024", "P2028", "P1001", "P1008", "P1017"].includes(err.code)) {
+    res.set("Retry-After", "1");
+    return res.status(503).json({ error: "Server is busy. Please try again." });
+  }
+  console.error(err);
+  res.status(500).json({ error: "Internal error" });
+});
+
 const PORT = process.env.PORT || 4002;
-app.listen(PORT, () => console.log(`inventory-service listening on ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`inventory-service listening on ${PORT}`);
+  startEventOutbox();
+  startWaitlistWorker();
+});

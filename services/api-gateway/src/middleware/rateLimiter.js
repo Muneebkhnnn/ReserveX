@@ -18,10 +18,16 @@ const slidingWindowScript = `
   return {1, count + 1}
 `;
 
-export function rateLimiter({ windowMs = 60_000, max = 30 } = {}) {
+// x-api-key is client-controlled, so honouring it lets anyone dodge the limit by rotating the value.
+// It is only trusted when explicitly enabled (load tests that simulate many clients from one machine).
+const TRUST_API_KEY = process.env.RATE_LIMIT_TRUST_API_KEY === "true";
+
+// `name` keeps each limiter's counters separate. Before, the global and the orders limiter shared
+// one sorted set per client, so each trimmed the other's window and every order request counted twice.
+export function rateLimiter({ name = "default", windowMs = 60_000, max = 30 } = {}) {
   return async (req, res, next) => {
-    const identifier = req.headers["x-api-key"] || req.ip;
-    const key = `rl:${identifier}`;
+    const identifier = (TRUST_API_KEY && req.headers["x-api-key"]) || req.auth?.userId || req.ip;
+    const key = `rl:${name}:${identifier}`;
     const now = Date.now();
     const windowStart = now - windowMs;
     const member = `${now}-${randomUUID()}`;

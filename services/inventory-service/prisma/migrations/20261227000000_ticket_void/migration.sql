@@ -1,0 +1,1 @@
+ALTER TABLE "Ticket" ADD COLUMN "voidedAt" TIMESTAMP(3);

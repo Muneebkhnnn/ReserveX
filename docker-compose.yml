@@ -2,8 +2,6 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -18,8 +16,6 @@ services:
       POSTGRES_USER: auth
       POSTGRES_PASSWORD: auth
       POSTGRES_DB: auth_db
-    ports:
-      - "5433:5432"
     volumes:
       - auth-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -34,8 +30,6 @@ services:
       POSTGRES_USER: inventory
       POSTGRES_PASSWORD: inventory
       POSTGRES_DB: inventory_db
-    ports:
-      - "5434:5432"
     volumes:
       - inventory-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -50,8 +44,6 @@ services:
       POSTGRES_USER: order_user
       POSTGRES_PASSWORD: order_pass
       POSTGRES_DB: order_db
-    ports:
-      - "5435:5432"
     volumes:
       - order-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -71,9 +63,14 @@ services:
     depends_on:
       auth-db:
         condition: service_healthy
-    ports:
-      - "4001:4001"
-      - "5555:5555"
+      redis:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4001/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   inventory-service:
     build: ./services/inventory-service
@@ -84,9 +81,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    ports:
-      - "4002:4002"
-      - "5556:5556"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:4002/health"]
       interval: 5s
@@ -104,9 +98,6 @@ services:
         condition: service_healthy
       inventory-service:
         condition: service_healthy
-    ports:
-      - "4003:4003"
-      - "5557:5557"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:4003/health"]
       interval: 5s
@@ -119,23 +110,23 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    ports:
-      - "4004:4004"
 
   api-gateway:
     build: ./services/api-gateway
     env_file: ./services/api-gateway/.env
+    # The only published port, and only on this machine. Databases, Redis and the other services are reachable
+    # on the Docker network alone (docker-compose.debug.yml opens them locally when needed).
+    ports:
+      - "127.0.0.1:3000:3000"
     depends_on:
       auth-service:
-        condition: service_started
+        condition: service_healthy
       inventory-service:
         condition: service_healthy
       order-service:
         condition: service_healthy
       redis:
         condition: service_healthy
-    ports:
-      - "3000:3000"
 
 volumes:
   redis-data:

@@ -8,17 +8,19 @@ export function startTicketFulfillmentWorker() {
   const worker = new Worker(
     "ticket-fulfillment",
     async (job) => {
-      const { ticketId, userId } = job.data;
+      const { userId } = job.data;
+      // Jobs queued before multi-ticket orders carry a single ticketId.
+      const ticketIds = job.data.ticketIds ?? (job.data.ticketId ? [job.data.ticketId] : []);
 
       if (job.name === "sell") {
-        await callInventoryOrThrow(`/tickets/${ticketId}/sell`, { userId });
-        console.log(`ticket-fulfillment: sold ticket ${ticketId}`);
+        await callInventoryOrThrow("/bookings/sell", { userId, ticketIds });
+        console.log(`ticket-fulfillment: sold ${ticketIds.length} ticket(s)`);
         return;
       }
 
       if (job.name === "release") {
-        await callInventoryOrThrow(`/tickets/${ticketId}/release`, { userId });
-        console.log(`ticket-fulfillment: released ticket ${ticketId}`);
+        await callInventoryOrThrow("/bookings/release", { userId, ticketIds });
+        console.log(`ticket-fulfillment: released ${ticketIds.length} ticket(s)`);
         return;
       }
 

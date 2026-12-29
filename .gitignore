@@ -5,3 +5,7 @@ dist/
 *.log
 info.md
 *.txt
+# Redis snapshot
+dump.rdb
+
+fill-me.env

@@ -2,11 +2,14 @@ const ticketId = process.argv[2];
 const concurrency = Number(process.argv[3] || 10);
 
 const url = `http://localhost:4002/tickets/${ticketId}/reserve`;
+// an internal route: run with INTERNAL_SERVICE_SECRET set to the value the services use
+const secret = process.env.INTERNAL_SERVICE_SECRET;
+if (!secret) throw new Error("Set INTERNAL_SERVICE_SECRET first");
 
 const requests = Array.from({ length: concurrency }, async (_, i) => {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-internal-secret": secret },
     body: JSON.stringify({ userId: `load-test-${i + 1}` }),
   });
 
